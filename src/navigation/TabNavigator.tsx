@@ -8,12 +8,13 @@ import { DepositsScreen } from '../screens/DepositsScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { AdminScreen } from '../screens/AdminScreen';
 import { useUser } from '@clerk/clerk-expo';
+import { isAdmin as checkIsAdmin } from '../config';
 
 const Tab = createBottomTabNavigator();
 
 export const TabNavigator = () => {
   const { user } = useUser();
-  const isAdmin = user?.primaryEmailAddress?.emailAddress === 'shaharya088@gmail.com';
+  const isAdminUser = checkIsAdmin(user?.primaryEmailAddress?.emailAddress);
 
   return (
     <Tab.Navigator
@@ -70,7 +71,7 @@ export const TabNavigator = () => {
           ),
         }}
       />
-      {isAdmin && (
+      {isAdminUser && (
         <Tab.Screen 
           name="Admin" 
           component={AdminScreen} 

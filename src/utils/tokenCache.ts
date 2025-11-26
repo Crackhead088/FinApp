@@ -4,23 +4,32 @@ export const tokenCache = {
   async getToken(key: string) {
     try {
       const item = await SecureStore.getItemAsync(key);
-      if (item) {
-        console.log(`${key} was used 🔐 \n`);
-      } else {
-        console.log('No values stored under key: ' + key);
+      if (__DEV__) {
+        if (item) {
+          console.log(`🔐 Token retrieved for key: ${key.substring(0, 10)}...`);
+        } else {
+          console.log(`⚠️ No token found for key: ${key.substring(0, 10)}...`);
+        }
       }
       return item;
     } catch (error) {
-      console.error('SecureStore get item error: ', error);
+      if (__DEV__) {
+        console.error('SecureStore get item error:', error);
+      }
       await SecureStore.deleteItemAsync(key);
       return null;
     }
   },
   async saveToken(key: string, value: string) {
     try {
-      return SecureStore.setItemAsync(key, value);
+      await SecureStore.setItemAsync(key, value);
+      if (__DEV__) {
+        console.log(`🔐 Token saved for key: ${key.substring(0, 10)}...`);
+      }
     } catch (err) {
-      return;
+      if (__DEV__) {
+        console.error('SecureStore save item error:', err);
+      }
     }
   },
 };

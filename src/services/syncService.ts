@@ -19,6 +19,7 @@ export interface SyncData {
     quantity: number;
     avgCost: number;
     currentPrice?: number;
+    accountName?: string; // Track which account this position belongs to
   }>;
   deposits: Array<{
     principal: number;
@@ -58,7 +59,12 @@ export const syncToCloud = async (convex: ConvexReactClient): Promise<{ success:
       quantity: number;
       avg_cost: number;
       current_price: number | null;
-    }>('SELECT symbol, quantity, avg_cost, current_price FROM positions');
+      account_name: string;
+    }>(`
+      SELECT p.symbol, p.quantity, p.avg_cost, p.current_price, a.name as account_name
+      FROM positions p
+      LEFT JOIN accounts a ON p.account_id = a.id
+    `);
 
     const deposits = await db.getAllAsync<{
       principal: number;
@@ -84,6 +90,7 @@ export const syncToCloud = async (convex: ConvexReactClient): Promise<{ success:
         quantity: p.quantity,
         avgCost: p.avg_cost,
         currentPrice: p.current_price ?? undefined,
+        accountName: p.account_name ?? undefined,
       })),
       deposits: deposits.map(d => ({
         principal: d.principal,
@@ -145,14 +152,25 @@ export const restoreFromCloud = async (convex: ConvexReactClient): Promise<{ suc
       );
     }
 
-    // Restore positions (need to link to accounts)
+    // Restore positions (properly link to accounts by name)
     const accountsMap = await db.getAllAsync<{ id: number; name: string }>(
       'SELECT id, name FROM accounts'
     );
+    
+    // Create a lookup map for account names to IDs
+    const accountNameToId: Record<string, number> = {};
+    for (const acc of accountsMap) {
+      accountNameToId[acc.name] = acc.id;
+    }
 
     for (const position of cloudData.positions) {
-      // Use first account as default (you may want to improve this logic)
-      const accountId = accountsMap[0]?.id ?? 1;
+      // Find the account by name, or use first account as fallback
+      let accountId = accountsMap[0]?.id ?? 1;
+      
+      if (position.accountName && accountNameToId[position.accountName]) {
+        accountId = accountNameToId[position.accountName];
+      }
+      
       await db.runAsync(
         'INSERT INTO positions (account_id, symbol, quantity, avg_cost, current_price) VALUES (?, ?, ?, ?, ?)',
         [accountId, position.symbol, position.quantity, position.avgCost, position.currentPrice ?? null]

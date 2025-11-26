@@ -173,13 +173,21 @@ export const initDB = async (): Promise<void> => {
   }
 };
 
+// Type for raw settings from SQLite (integers instead of booleans)
+interface RawSetting {
+  id: number;
+  sync_enabled: number;
+  last_sync_time: string | null;
+  onboarding_completed: number;
+}
+
 /**
  * Retrieves app settings from the database.
  */
 export const getSettings = async (): Promise<Setting | null> => {
   try {
     const db = await getDatabase();
-    const result = await db.getFirstAsync('SELECT * FROM settings WHERE id = 1') as any;
+    const result = await db.getFirstAsync<RawSetting>('SELECT * FROM settings WHERE id = 1');
     
     if (!result) {
       console.warn('⚠️ No settings found in database');
@@ -242,13 +250,18 @@ export const isSyncEnabled = async (): Promise<boolean> => {
   return settings?.sync_enabled || false;
 };
 
+// Type for count queries
+interface CountResult {
+  count: number;
+}
+
 /**
  * Gets the total count of accounts.
  */
 export const getAccountsCount = async (): Promise<number> => {
   try {
     const db = await getDatabase();
-    const result = await db.getFirstAsync('SELECT COUNT(*) as count FROM accounts') as any;
+    const result = await db.getFirstAsync<CountResult>('SELECT COUNT(*) as count FROM accounts');
     return result?.count || 0;
   } catch (error) {
     console.error('❌ Error getting accounts count:', error);
@@ -262,7 +275,7 @@ export const getAccountsCount = async (): Promise<number> => {
 export const getPositionsCount = async (): Promise<number> => {
   try {
     const db = await getDatabase();
-    const result = await db.getFirstAsync('SELECT COUNT(*) as count FROM positions') as any;
+    const result = await db.getFirstAsync<CountResult>('SELECT COUNT(*) as count FROM positions');
     return result?.count || 0;
   } catch (error) {
     console.error('❌ Error getting positions count:', error);
@@ -276,13 +289,18 @@ export const getPositionsCount = async (): Promise<number> => {
 export const getDepositsCount = async (): Promise<number> => {
   try {
     const db = await getDatabase();
-    const result = await db.getFirstAsync('SELECT COUNT(*) as count FROM deposits') as any;
+    const result = await db.getFirstAsync<CountResult>('SELECT COUNT(*) as count FROM deposits');
     return result?.count || 0;
   } catch (error) {
     console.error('❌ Error getting deposits count:', error);
     return 0;
   }
 };
+
+// Type for sum queries
+interface SumResult {
+  total: number | null;
+}
 
 /**
  * Calculates total net worth from all sources.
@@ -293,21 +311,21 @@ export const calculateNetWorth = async (): Promise<number> => {
     const db = await getDatabase();
     
     // Sum of all positions (quantity * current_price)
-    const positionsResult = await db.getFirstAsync(
+    const positionsResult = await db.getFirstAsync<SumResult>(
       'SELECT SUM(quantity * COALESCE(current_price, avg_cost, 0)) as total FROM positions'
-    ) as any;
+    );
     const positionsTotal = positionsResult?.total || 0;
     
     // Sum of all deposits (principal)
-    const depositsResult = await db.getFirstAsync(
+    const depositsResult = await db.getFirstAsync<SumResult>(
       'SELECT SUM(principal) as total FROM deposits'
-    ) as any;
+    );
     const depositsTotal = depositsResult?.total || 0;
     
     // Note: Transactions are expenses, so we subtract them
-    const transactionsResult = await db.getFirstAsync(
+    const transactionsResult = await db.getFirstAsync<SumResult>(
       'SELECT SUM(amount) as total FROM transactions'
-    ) as any;
+    );
     const transactionsTotal = transactionsResult?.total || 0;
     
     // Net worth = positions + deposits - transactions
@@ -319,13 +337,20 @@ export const calculateNetWorth = async (): Promise<number> => {
   }
 };
 
+// Type for category
+interface CategoryRow {
+  id: number;
+  name: string;
+  icon: string;
+}
+
 /**
  * Gets all categories for transaction categorization
  */
 export const getCategories = async (): Promise<Array<{ id: number; name: string; icon: string }>> => {
   try {
     const db = await getDatabase();
-    const result = await db.getAllAsync('SELECT * FROM categories ORDER BY name ASC') as any[];
+    const result = await db.getAllAsync<CategoryRow>('SELECT * FROM categories ORDER BY name ASC');
     return result;
   } catch (error) {
     console.error('❌ Error getting categories:', error);
@@ -348,15 +373,26 @@ export const addCategory = async (name: string, icon: string = '📦'): Promise<
   }
 };
 
+// Types for spending queries
+interface SpendingByCategoryRow {
+  category: string;
+  amount: number;
+}
+
+interface MonthlySpendingRow {
+  month: string;
+  amount: number;
+}
+
 /**
  * Gets spending by category
  */
 export const getSpendingByCategory = async (): Promise<Array<{ category: string; amount: number }>> => {
   try {
     const db = await getDatabase();
-    const result = await db.getAllAsync(
+    const result = await db.getAllAsync<SpendingByCategoryRow>(
       'SELECT category, SUM(amount) as amount FROM transactions GROUP BY category ORDER BY amount DESC'
-    ) as any[];
+    );
     return result;
   } catch (error) {
     console.error('❌ Error getting spending by category:', error);
@@ -370,7 +406,7 @@ export const getSpendingByCategory = async (): Promise<Array<{ category: string;
 export const getMonthlySpending = async (): Promise<Array<{ month: string; amount: number }>> => {
   try {
     const db = await getDatabase();
-    const result = await db.getAllAsync(`
+    const result = await db.getAllAsync<MonthlySpendingRow>(`
       SELECT 
         strftime('%Y-%m', date) as month,
         SUM(amount) as amount
@@ -378,7 +414,7 @@ export const getMonthlySpending = async (): Promise<Array<{ month: string; amoun
       WHERE date >= date('now', '-6 months')
       GROUP BY strftime('%Y-%m', date)
       ORDER BY month ASC
-    `) as any[];
+    `);
     return result;
   } catch (error) {
     console.error('❌ Error getting monthly spending:', error);
@@ -388,30 +424,35 @@ export const getMonthlySpending = async (): Promise<Array<{ month: string; amoun
 
 /**
  * Gets net worth over time (last 6 months)
+ * Now uses actual tracked snapshots instead of simulated data
  */
 export const getNetWorthHistory = async (): Promise<Array<{ month: string; netWorth: number }>> => {
   try {
     const db = await getDatabase();
     
-    // This is a simplified version - in production you'd want to track historical data
-    // For now, we'll just show current net worth across months
-    const currentNetWorth = await calculateNetWorth();
+    // Ensure table exists
+    await initNetWorthSnapshots();
     
-    const months = [];
-    for (let i = 5; i >= 0; i--) {
-      const date = new Date();
-      date.setMonth(date.getMonth() - i);
-      const monthStr = date.toISOString().slice(0, 7);
-      
-      // Simulate growth for demo - in production, you'd query historical snapshots
-      const variance = (Math.random() - 0.5) * 0.1; // +/- 5% variance
-      months.push({
-        month: monthStr,
-        netWorth: currentNetWorth * (1 + variance * (i / 5))
-      });
+    // Get monthly aggregated data (average per month)
+    const result = await db.getAllAsync(`
+      SELECT 
+        strftime('%Y-%m', date) as month,
+        AVG(net_worth) as netWorth
+      FROM net_worth_snapshots
+      WHERE date >= date('now', '-6 months')
+      GROUP BY strftime('%Y-%m', date)
+      ORDER BY month ASC
+    `) as Array<{ month: string; netWorth: number }>;
+    
+    // If no historical data, return current net worth
+    if (result.length === 0) {
+      const currentNetWorth = await calculateNetWorth();
+      const today = new Date();
+      const currentMonth = today.toISOString().slice(0, 7);
+      return [{ month: currentMonth, netWorth: currentNetWorth }];
     }
     
-    return months;
+    return result;
   } catch (error) {
     console.error('❌ Error getting net worth history:', error);
     return [];
@@ -447,15 +488,31 @@ export const addRecurringTransaction = async (
   }
 };
 
+// Type for recurring transaction from DB
+interface RecurringTransactionRow {
+  id: number;
+  amount: number;
+  category: string;
+  notes: string | null;
+  frequency: string;
+  day_of_month: number | null;
+  day_of_week: number | null;
+  start_date: string;
+  end_date: string | null;
+  last_generated: string | null;
+  is_active: number;
+  created_at: string;
+}
+
 /**
  * Gets all active recurring transactions
  */
-export const getRecurringTransactions = async (): Promise<any[]> => {
+export const getRecurringTransactions = async (): Promise<RecurringTransactionRow[]> => {
   try {
     const db = await getDatabase();
-    const result = await db.getAllAsync(
+    const result = await db.getAllAsync<RecurringTransactionRow>(
       'SELECT * FROM recurring_transactions WHERE is_active = 1 ORDER BY created_at DESC'
-    ) as any[];
+    );
     return result;
   } catch (error) {
     console.error('❌ Error getting recurring transactions:', error);
@@ -580,6 +637,323 @@ export const processRecurringTransactions = async (): Promise<number> => {
     console.error('❌ Error processing recurring transactions:', error);
     return 0;
   }
+};
+
+// ==========================================
+// CRUD Operations for Accounts
+// ==========================================
+
+/**
+ * Deletes an account and all its associated positions
+ */
+export const deleteAccount = async (accountId: number): Promise<boolean> => {
+  try {
+    const db = await getDatabase();
+    // First delete associated positions
+    await db.runAsync('DELETE FROM positions WHERE account_id = ?', [accountId]);
+    // Then delete the account
+    await db.runAsync('DELETE FROM accounts WHERE id = ?', [accountId]);
+    console.log(`✅ Account ${accountId} deleted`);
+    return true;
+  } catch (error) {
+    console.error('❌ Error deleting account:', error);
+    return false;
+  }
+};
+
+/**
+ * Updates an account
+ */
+export const updateAccount = async (accountId: number, name: string, type: string): Promise<boolean> => {
+  try {
+    const db = await getDatabase();
+    await db.runAsync(
+      'UPDATE accounts SET name = ?, type = ? WHERE id = ?',
+      [name, type, accountId]
+    );
+    console.log(`✅ Account ${accountId} updated`);
+    return true;
+  } catch (error) {
+    console.error('❌ Error updating account:', error);
+    return false;
+  }
+};
+
+// ==========================================
+// CRUD Operations for Positions
+// ==========================================
+
+/**
+ * Deletes a position
+ */
+export const deletePosition = async (positionId: number): Promise<boolean> => {
+  try {
+    const db = await getDatabase();
+    await db.runAsync('DELETE FROM positions WHERE id = ?', [positionId]);
+    console.log(`✅ Position ${positionId} deleted`);
+    return true;
+  } catch (error) {
+    console.error('❌ Error deleting position:', error);
+    return false;
+  }
+};
+
+/**
+ * Updates a position
+ */
+export const updatePosition = async (
+  positionId: number,
+  symbol: string,
+  quantity: number,
+  avgCost: number,
+  currentPrice: number
+): Promise<boolean> => {
+  try {
+    const db = await getDatabase();
+    await db.runAsync(
+      'UPDATE positions SET symbol = ?, quantity = ?, avg_cost = ?, current_price = ? WHERE id = ?',
+      [symbol, quantity, avgCost, currentPrice, positionId]
+    );
+    console.log(`✅ Position ${positionId} updated`);
+    return true;
+  } catch (error) {
+    console.error('❌ Error updating position:', error);
+    return false;
+  }
+};
+
+// ==========================================
+// CRUD Operations for Transactions
+// ==========================================
+
+/**
+ * Deletes a transaction
+ */
+export const deleteTransaction = async (transactionId: number): Promise<boolean> => {
+  try {
+    const db = await getDatabase();
+    await db.runAsync('DELETE FROM transactions WHERE id = ?', [transactionId]);
+    console.log(`✅ Transaction ${transactionId} deleted`);
+    return true;
+  } catch (error) {
+    console.error('❌ Error deleting transaction:', error);
+    return false;
+  }
+};
+
+/**
+ * Updates a transaction
+ */
+export const updateTransaction = async (
+  transactionId: number,
+  amount: number,
+  category: string,
+  date: string,
+  notes: string
+): Promise<boolean> => {
+  try {
+    const db = await getDatabase();
+    await db.runAsync(
+      'UPDATE transactions SET amount = ?, category = ?, date = ?, notes = ? WHERE id = ?',
+      [amount, category, date, notes, transactionId]
+    );
+    console.log(`✅ Transaction ${transactionId} updated`);
+    return true;
+  } catch (error) {
+    console.error('❌ Error updating transaction:', error);
+    return false;
+  }
+};
+
+// ==========================================
+// CRUD Operations for Deposits
+// ==========================================
+
+/**
+ * Deletes a deposit
+ */
+export const deleteDeposit = async (depositId: number): Promise<boolean> => {
+  try {
+    const db = await getDatabase();
+    await db.runAsync('DELETE FROM deposits WHERE id = ?', [depositId]);
+    console.log(`✅ Deposit ${depositId} deleted`);
+    return true;
+  } catch (error) {
+    console.error('❌ Error deleting deposit:', error);
+    return false;
+  }
+};
+
+/**
+ * Updates a deposit
+ */
+export const updateDeposit = async (
+  depositId: number,
+  principal: number,
+  rate: number,
+  maturityDate: string,
+  interestType: string,
+  compoundFrequency: string
+): Promise<boolean> => {
+  try {
+    const db = await getDatabase();
+    await db.runAsync(
+      'UPDATE deposits SET principal = ?, rate = ?, maturity_date = ?, interest_type = ?, compound_frequency = ? WHERE id = ?',
+      [principal, rate, maturityDate, interestType, compoundFrequency, depositId]
+    );
+    console.log(`✅ Deposit ${depositId} updated`);
+    return true;
+  } catch (error) {
+    console.error('❌ Error updating deposit:', error);
+    return false;
+  }
+};
+
+// ==========================================
+// Net Worth History Tracking
+// ==========================================
+
+/**
+ * Creates the net worth snapshots table if it doesn't exist
+ */
+export const initNetWorthSnapshots = async (): Promise<void> => {
+  try {
+    const db = await getDatabase();
+    await db.execAsync(`
+      CREATE TABLE IF NOT EXISTS net_worth_snapshots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT NOT NULL,
+        net_worth REAL NOT NULL,
+        positions_value REAL DEFAULT 0,
+        deposits_value REAL DEFAULT 0,
+        transactions_total REAL DEFAULT 0,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    console.log('✅ Net worth snapshots table ready');
+  } catch (error) {
+    console.error('❌ Error creating net worth snapshots table:', error);
+  }
+};
+
+/**
+ * Saves a net worth snapshot for the current day
+ */
+export const saveNetWorthSnapshot = async (): Promise<boolean> => {
+  try {
+    const db = await getDatabase();
+    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+    
+    // Check if we already have a snapshot for today
+    const existing = await db.getFirstAsync(
+      'SELECT id FROM net_worth_snapshots WHERE date = ?',
+      [today]
+    );
+    
+    // Calculate current values
+    const positionsResult = await db.getFirstAsync(
+      'SELECT SUM(quantity * COALESCE(current_price, avg_cost, 0)) as total FROM positions'
+    ) as { total: number | null } | null;
+    const positionsValue = positionsResult?.total || 0;
+    
+    const depositsResult = await db.getFirstAsync(
+      'SELECT SUM(principal) as total FROM deposits'
+    ) as { total: number | null } | null;
+    const depositsValue = depositsResult?.total || 0;
+    
+    const transactionsResult = await db.getFirstAsync(
+      'SELECT SUM(amount) as total FROM transactions'
+    ) as { total: number | null } | null;
+    const transactionsTotal = transactionsResult?.total || 0;
+    
+    const netWorth = positionsValue + depositsValue - transactionsTotal;
+    
+    if (existing) {
+      // Update existing snapshot
+      await db.runAsync(
+        `UPDATE net_worth_snapshots SET 
+         net_worth = ?, positions_value = ?, deposits_value = ?, transactions_total = ?
+         WHERE date = ?`,
+        [netWorth, positionsValue, depositsValue, transactionsTotal, today]
+      );
+    } else {
+      // Insert new snapshot
+      await db.runAsync(
+        `INSERT INTO net_worth_snapshots (date, net_worth, positions_value, deposits_value, transactions_total)
+         VALUES (?, ?, ?, ?, ?)`,
+        [today, netWorth, positionsValue, depositsValue, transactionsTotal]
+      );
+    }
+    
+    console.log(`✅ Net worth snapshot saved for ${today}: ${netWorth}`);
+    return true;
+  } catch (error) {
+    console.error('❌ Error saving net worth snapshot:', error);
+    return false;
+  }
+};
+
+/**
+ * Gets historical net worth data (last N months)
+ */
+export const getNetWorthSnapshots = async (months: number = 6): Promise<Array<{ date: string; netWorth: number }>> => {
+  try {
+    const db = await getDatabase();
+    
+    // Initialize table if needed
+    await initNetWorthSnapshots();
+    
+    // Get monthly snapshots (last entry of each month)
+    const result = await db.getAllAsync(`
+      SELECT date, net_worth as netWorth
+      FROM net_worth_snapshots
+      WHERE date >= date('now', '-${months} months')
+      ORDER BY date ASC
+    `) as Array<{ date: string; netWorth: number }>;
+    
+    // If we don't have enough data, supplement with current net worth
+    if (result.length === 0) {
+      const currentNetWorth = await calculateNetWorth();
+      const today = new Date().toISOString().split('T')[0];
+      return [{ date: today, netWorth: currentNetWorth }];
+    }
+    
+    return result;
+  } catch (error) {
+    console.error('❌ Error getting net worth snapshots:', error);
+    return [];
+  }
+};
+
+// ==========================================
+// Input Validation Helpers
+// ==========================================
+
+/**
+ * Validates a date string in YYYY-MM-DD format
+ */
+export const isValidDate = (dateString: string): boolean => {
+  const regex = /^\d{4}-\d{2}-\d{2}$/;
+  if (!regex.test(dateString)) return false;
+  
+  const date = new Date(dateString);
+  return date instanceof Date && !isNaN(date.getTime());
+};
+
+/**
+ * Validates a positive number
+ */
+export const isValidPositiveNumber = (value: string | number): boolean => {
+  const num = typeof value === 'string' ? parseFloat(value) : value;
+  return !isNaN(num) && num > 0 && isFinite(num);
+};
+
+/**
+ * Validates a percentage (0-100)
+ */
+export const isValidPercentage = (value: string | number): boolean => {
+  const num = typeof value === 'string' ? parseFloat(value) : value;
+  return !isNaN(num) && num >= 0 && num <= 100 && isFinite(num);
 };
 
 // Export the database getter for direct use in screens

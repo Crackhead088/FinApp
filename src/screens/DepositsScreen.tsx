@@ -1,22 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, FlatList, Alert, ScrollView, Modal } from 'react-native';
+import { View, Text, StyleSheet, TextInput, TouchableOpacity, FlatList, Alert, ScrollView, Modal, RefreshControl, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
-import { getDatabase, getCurrency } from '../db';
+import { getDatabase, getCurrency, deleteDeposit, isValidDate, isValidPositiveNumber, isValidPercentage } from '../db';
 import { formatCurrency } from '../utils/currency';
-
-type Deposit = {
-  id: number;
-  principal: number;
-  rate: number;
-  start_date: string;
-  maturity_date: string;
-  interest_type?: string;
-  compound_frequency?: string;
-};
-
-type InterestType = 'simple' | 'compound';
-type CompoundFrequency = 'monthly' | 'quarterly' | 'semi-annually' | 'annually';
+import { Deposit, InterestType, CompoundFrequency } from '../types';
 
 export const DepositsScreen = () => {
   const [showAddModal, setShowAddModal] = useState(false);
@@ -26,6 +14,8 @@ export const DepositsScreen = () => {
   const [interestType, setInterestType] = useState<InterestType>('simple');
   const [compoundFrequency, setCompoundFrequency] = useState<CompoundFrequency>('monthly');
   const [deposits, setDeposits] = useState<Deposit[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const currency = 'HKD' as const;
 
   useEffect(() => {
@@ -34,12 +24,23 @@ export const DepositsScreen = () => {
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
+      loadData(false);
     }, [])
   );
 
-  const loadData = async () => {
-    await loadDeposits();
+  const loadData = async (showLoader = true) => {
+    if (showLoader) setIsLoading(true);
+    try {
+      await loadDeposits();
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  };
+
+  const onRefresh = () => {
+    setIsRefreshing(true);
+    loadData(false);
   };
 
   const loadDeposits = async () => {
@@ -53,8 +54,30 @@ export const DepositsScreen = () => {
   };
 
   const handleAddDeposit = async () => {
+    // Validate inputs
     if (!principal || !rate || !maturityDate) {
       Alert.alert('Error', 'Please enter principal, rate, and maturity date');
+      return;
+    }
+
+    if (!isValidPositiveNumber(principal)) {
+      Alert.alert('Error', 'Please enter a valid principal amount');
+      return;
+    }
+
+    if (!isValidPercentage(rate)) {
+      Alert.alert('Error', 'Please enter a valid interest rate (0-100)');
+      return;
+    }
+
+    if (!isValidDate(maturityDate)) {
+      Alert.alert('Error', 'Please enter a valid date in YYYY-MM-DD format');
+      return;
+    }
+
+    // Check maturity date is in the future
+    if (new Date(maturityDate) <= new Date()) {
+      Alert.alert('Error', 'Maturity date must be in the future');
       return;
     }
 
@@ -76,6 +99,30 @@ export const DepositsScreen = () => {
       console.error('Error adding deposit:', error);
       Alert.alert('❌ Error', 'Failed to add deposit');
     }
+  };
+
+  const handleDeleteDeposit = async (deposit: Deposit) => {
+    const interestEarned = calculateInterest(deposit);
+    Alert.alert(
+      'Delete Deposit',
+      `Are you sure you want to delete this ${formatCurrency(deposit.principal, currency)} deposit? (Interest earned: ${formatCurrency(interestEarned, currency)})`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const success = await deleteDeposit(deposit.id);
+            if (success) {
+              await loadData(false);
+              Alert.alert('✅ Success', 'Deposit deleted');
+            } else {
+              Alert.alert('❌ Error', 'Failed to delete deposit');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const calculateInterest = (deposit: Deposit): number => {
@@ -126,7 +173,11 @@ export const DepositsScreen = () => {
     const completed = isCompleted(item);
     
     return (
-      <View style={[styles.item, completed && styles.itemCompleted]}>
+      <TouchableOpacity 
+        style={[styles.item, completed && styles.itemCompleted]}
+        onLongPress={() => handleDeleteDeposit(item)}
+        delayLongPress={500}
+      >
         <View style={styles.itemLeft}>
           <Text style={styles.statusIcon}>{completed ? '✓' : '⏳'}</Text>
           <View>
@@ -144,9 +195,26 @@ export const DepositsScreen = () => {
           </Text>
           <Text style={styles.interestLabel}>{completed ? 'Earned' : 'Est.'}</Text>
         </View>
-      </View>
+      </TouchableOpacity>
     );
   };
+
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.headerTitle}>Deposits</Text>
+            <Text style={styles.headerSubtitle}>Fixed deposits with interest</Text>
+          </View>
+        </View>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#34C759" />
+          <Text style={styles.loadingText}>Loading deposits...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -160,11 +228,22 @@ export const DepositsScreen = () => {
         </TouchableOpacity>
       </View>
 
-      <ScrollView>
+      <ScrollView
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={onRefresh}
+            tintColor="#34C759"
+          />
+        }
+      >
         {/* Active Deposits */}
         {activeDeposits.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Active Deposits ({activeDeposits.length})</Text>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Active Deposits ({activeDeposits.length})</Text>
+              <Text style={styles.sectionHint}>Long press to delete</Text>
+            </View>
             {activeDeposits.map((deposit) => (
               <View key={deposit.id}>{renderItem({ item: deposit })}</View>
             ))}
@@ -174,7 +253,9 @@ export const DepositsScreen = () => {
         {/* Completed Deposits */}
         {completedDeposits.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Completed Deposits ({completedDeposits.length})</Text>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Completed Deposits ({completedDeposits.length})</Text>
+            </View>
             {completedDeposits.map((deposit) => (
               <View key={deposit.id}>{renderItem({ item: deposit })}</View>
             ))}
@@ -313,6 +394,16 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8F9FA',
   },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+    color: '#666',
+  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -350,8 +441,17 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: '600',
-    marginBottom: 12,
     color: '#000',
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  sectionHint: {
+    fontSize: 12,
+    color: '#999',
   },
   item: {
     flexDirection: 'row',

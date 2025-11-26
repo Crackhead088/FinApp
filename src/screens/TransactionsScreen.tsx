@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, ScrollView, Modal, Switch } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, Modal, Switch, RefreshControl, ActivityIndicator, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { 
@@ -9,38 +9,12 @@ import {
   addRecurringTransaction,
   getRecurringTransactions,
   toggleRecurringTransaction,
-  deleteRecurringTransaction
+  deleteRecurringTransaction,
+  deleteTransaction
 } from '../db';
 import { formatCurrency } from '../utils/currency';
 import { AddTransactionModal } from '../components/AddTransactionModal';
-
-type Transaction = {
-  id: number;
-  amount: number;
-  category: string;
-  date: string;
-  notes: string;
-};
-
-type Category = {
-  id: number;
-  name: string;
-  icon: string;
-};
-
-type RecurringTransaction = {
-  id: number;
-  amount: number;
-  category: string;
-  notes: string;
-  frequency: string;
-  day_of_month: number | null;
-  day_of_week: number | null;
-  start_date: string;
-  end_date: string | null;
-  last_generated: string | null;
-  is_active: number;
-};
+import { Transaction, Category, RecurringTransaction } from '../types';
 
 export const TransactionsScreen = () => {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -48,6 +22,8 @@ export const TransactionsScreen = () => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [recurringTransactions, setRecurringTransactions] = useState<RecurringTransaction[]>([]);
   const [showRecurringList, setShowRecurringList] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const currency = 'HKD' as const;
 
   // Analytics state
@@ -61,15 +37,26 @@ export const TransactionsScreen = () => {
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
+      loadData(false);
     }, [])
   );
 
-  const loadData = async () => {
-    await loadCategories();
-    await loadTransactions();
-    await calculateAnalytics();
-    await loadRecurringTransactions();
+  const loadData = async (showLoader = true) => {
+    if (showLoader) setIsLoading(true);
+    try {
+      await loadCategories();
+      await loadTransactions();
+      await calculateAnalytics();
+      await loadRecurringTransactions();
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  };
+
+  const onRefresh = () => {
+    setIsRefreshing(true);
+    loadData(false);
   };
 
   const loadCategories = async () => {
@@ -115,7 +102,7 @@ export const TransactionsScreen = () => {
 
   const loadRecurringTransactions = async () => {
     const recurring = await getRecurringTransactions();
-    setRecurringTransactions(recurring);
+    setRecurringTransactions(recurring as unknown as RecurringTransaction[]);
   };
 
   const handleAddTransaction = async (amount: number, category: string, notes: string) => {
@@ -189,23 +176,132 @@ export const TransactionsScreen = () => {
     );
   };
 
+  const handleDeleteTransaction = async (id: number, amount: number, category: string) => {
+    Alert.alert(
+      'Delete Transaction',
+      `Are you sure you want to delete this ${category} transaction of ${formatCurrency(amount, currency)}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const success = await deleteTransaction(id);
+            if (success) {
+              loadData(false);
+              Alert.alert('✅ Success', 'Transaction deleted');
+            } else {
+              Alert.alert('❌ Error', 'Failed to delete transaction');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const renderItem = ({ item }: { item: Transaction }) => {
     const categoryObj = categories.find(c => c.name === item.category);
     
     return (
-      <View style={styles.item}>
+      <TouchableOpacity 
+        style={styles.item}
+        onLongPress={() => handleDeleteTransaction(item.id, item.amount, item.category)}
+        delayLongPress={500}
+      >
         <View style={styles.itemLeft}>
           <Text style={styles.categoryIcon}>{categoryObj?.icon || '📦'}</Text>
-          <View>
+          <View style={styles.itemInfo}>
             <Text style={styles.category}>{item.category}</Text>
             <Text style={styles.date}>{new Date(item.date).toLocaleDateString()}</Text>
             {item.notes ? <Text style={styles.notes}>{item.notes}</Text> : null}
           </View>
         </View>
         <Text style={styles.amount}>{formatCurrency(item.amount, currency)}</Text>
-      </View>
+      </TouchableOpacity>
     );
   };
+
+  const ListHeader = () => (
+    <>
+      {/* Recurring Bills Section */}
+      {recurringTransactions.length > 0 && (
+        <View style={styles.recurringSection}>
+          <View style={styles.recurringSectionHeader}>
+            <View>
+              <Text style={styles.sectionTitle}>Recurring Bills</Text>
+              <Text style={styles.sectionSubtitle}>
+                {recurringTransactions.filter(r => r.is_active).length} active
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.recurringViewButton}
+              onPress={() => setShowRecurringList(true)}
+            >
+              <Text style={styles.recurringViewButtonText}>Manage</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      {/* Analytics Section */}
+      <View style={styles.analyticsSection}>
+        <Text style={styles.sectionTitle}>Spending Analytics</Text>
+        <View style={styles.analyticsGrid}>
+          <View style={styles.analyticsCard}>
+            <Text style={styles.analyticsLabel}>Total Spent</Text>
+            <Text style={styles.analyticsValue}>
+              {formatCurrency(totalSpent, currency)}
+            </Text>
+          </View>
+          <View style={styles.analyticsCard}>
+            <Text style={styles.analyticsLabel}>Avg/Transaction</Text>
+            <Text style={styles.analyticsValue}>
+              {formatCurrency(avgPerTransaction, currency)}
+            </Text>
+          </View>
+        </View>
+        {topCategory && (
+          <View style={styles.topCategoryCard}>
+            <Text style={styles.topCategoryLabel}>Top Category</Text>
+            <Text style={styles.topCategoryName}>{topCategory.name}</Text>
+            <Text style={styles.topCategoryAmount}>
+              {formatCurrency(topCategory.amount, currency)}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      {/* List Title */}
+      <View style={styles.listHeader}>
+        <Text style={styles.listTitle}>Recent Transactions ({transactions.length})</Text>
+        <Text style={styles.listHint}>Long press to delete</Text>
+      </View>
+    </>
+  );
+
+  const ListEmpty = () => (
+    <View style={styles.emptyState}>
+      <Text style={styles.emptyIcon}>📝</Text>
+      <Text style={styles.emptyText}>No transactions yet</Text>
+    </View>
+  );
+
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <View>
+            <Text style={styles.headerTitle}>Transactions</Text>
+            <Text style={styles.headerSubtitle}>Track your spending</Text>
+          </View>
+        </View>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#007AFF" />
+          <Text style={styles.loadingText}>Loading transactions...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -220,73 +316,21 @@ export const TransactionsScreen = () => {
         </TouchableOpacity>
       </View>
 
-      <ScrollView>
-        {/* Recurring Bills Section */}
-        {recurringTransactions.length > 0 && (
-          <View style={styles.recurringSection}>
-            <View style={styles.recurringSectionHeader}>
-              <View>
-                <Text style={styles.sectionTitle}>Recurring Bills</Text>
-                <Text style={styles.sectionSubtitle}>
-                  {recurringTransactions.filter(r => r.is_active).length} active
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={styles.recurringViewButton}
-                onPress={() => setShowRecurringList(true)}
-              >
-                <Text style={styles.recurringViewButtonText}>Manage</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {/* Analytics Section */}
-        <View style={styles.analyticsSection}>
-          <Text style={styles.sectionTitle}>Spending Analytics</Text>
-          <View style={styles.analyticsGrid}>
-            <View style={styles.analyticsCard}>
-              <Text style={styles.analyticsLabel}>Total Spent</Text>
-              <Text style={styles.analyticsValue}>
-                {formatCurrency(totalSpent, currency)}
-              </Text>
-            </View>
-            <View style={styles.analyticsCard}>
-              <Text style={styles.analyticsLabel}>Avg/Transaction</Text>
-              <Text style={styles.analyticsValue}>
-                {formatCurrency(avgPerTransaction, currency)}
-              </Text>
-            </View>
-          </View>
-          {topCategory && (
-            <View style={styles.topCategoryCard}>
-              <Text style={styles.topCategoryLabel}>Top Category</Text>
-              <Text style={styles.topCategoryName}>{topCategory.name}</Text>
-              <Text style={styles.topCategoryAmount}>
-                {formatCurrency(topCategory.amount, currency)}
-              </Text>
-            </View>
-          )}
-        </View>
-
-        {/* Transactions List */}
-        <View style={styles.listContainer}>
-          <Text style={styles.listTitle}>Recent Transactions ({transactions.length})</Text>
-          {transactions.length > 0 ? (
-            <FlatList
-              data={transactions}
-              renderItem={renderItem}
-              keyExtractor={(item) => item.id.toString()}
-              scrollEnabled={false}
-            />
-          ) : (
-            <View style={styles.emptyState}>
-              <Text style={styles.emptyIcon}>📝</Text>
-              <Text style={styles.emptyText}>No transactions yet</Text>
-            </View>
-          )}
-        </View>
-      </ScrollView>
+      <FlatList
+        data={transactions}
+        renderItem={renderItem}
+        keyExtractor={(item) => item.id.toString()}
+        ListHeaderComponent={ListHeader}
+        ListEmptyComponent={ListEmpty}
+        contentContainerStyle={styles.listContainer}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={onRefresh}
+            tintColor="#007AFF"
+          />
+        }
+      />
 
       {/* Add Transaction Modal */}
       <AddTransactionModal
@@ -311,7 +355,7 @@ export const TransactionsScreen = () => {
                 <Text style={styles.closeButtonText}>✕</Text>
               </TouchableOpacity>
             </View>
-            <ScrollView>
+            <ScrollView contentContainerStyle={styles.recurringListContent}>
               {recurringTransactions.map((rtxn) => {
                 const categoryObj = categories.find(c => c.name === rtxn.category);
                 return (
@@ -359,6 +403,16 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F8F9FA',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+    color: '#666',
   },
   header: {
     flexDirection: 'row',
@@ -474,15 +528,24 @@ const styles = StyleSheet.create({
     color: '#FF3B30',
   },
   listContainer: {
+    paddingBottom: 40,
+  },
+  listHeader: {
     paddingHorizontal: 20,
     paddingTop: 20,
-    paddingBottom: 40,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
   },
   listTitle: {
     fontSize: 18,
     fontWeight: '600',
-    marginBottom: 16,
     color: '#000',
+  },
+  listHint: {
+    fontSize: 12,
+    color: '#999',
   },
   item: {
     flexDirection: 'row',
@@ -492,10 +555,14 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 12,
     marginBottom: 8,
+    marginHorizontal: 20,
   },
   itemLeft: {
     flexDirection: 'row',
     alignItems: 'center',
+    flex: 1,
+  },
+  itemInfo: {
     flex: 1,
   },
   categoryIcon: {
@@ -613,5 +680,8 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 12,
     fontWeight: '600',
+  },
+  recurringListContent: {
+    paddingBottom: 20,
   },
 });

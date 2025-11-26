@@ -4,15 +4,20 @@ import { ClerkProvider, ClerkLoaded, useAuth } from '@clerk/clerk-expo';
 import { ConvexProviderWithClerk } from 'convex/react-clerk';
 import { ConvexReactClient } from 'convex/react';
 import { RootNavigator } from './src/navigation/RootNavigator';
-import { initDB, processRecurringTransactions } from './src/db';
+import { initDB, processRecurringTransactions, initNetWorthSnapshots, saveNetWorthSnapshot } from './src/db';
 import { tokenCache } from './src/utils/tokenCache';
 import { StatusBar } from 'expo-status-bar';
+import { config, isClerkConfigured, isConvexConfigured } from './src/config';
 
-const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY || 'pk_test_placeholder';
-const convexUrl = process.env.EXPO_PUBLIC_CONVEX_URL || '';
+const publishableKey = config.clerkPublishableKey || 'pk_test_placeholder';
+const convexUrl = config.convexUrl;
 
-if (publishableKey === 'pk_test_placeholder') {
-  console.warn('Missing Publishable Key. Please set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY in your .env');
+if (!isClerkConfigured()) {
+  console.warn('⚠️ Missing Clerk Publishable Key. Please set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY in your .env');
+}
+
+if (!isConvexConfigured()) {
+  console.warn('⚠️ Missing Convex URL. Please set EXPO_PUBLIC_CONVEX_URL in your .env');
 }
 
 // Initialize Convex client
@@ -27,11 +32,17 @@ export default function App() {
         await initDB();
         console.log('✅ Database initialized successfully');
         
+        // Initialize net worth tracking
+        await initNetWorthSnapshots();
+        
         // Process recurring transactions on app start
         const generated = await processRecurringTransactions();
         if (generated > 0) {
           console.log(`✅ Generated ${generated} recurring transactions`);
         }
+        
+        // Save today's net worth snapshot
+        await saveNetWorthSnapshot();
       } catch (e) {
         console.error('❌ Database initialization failed:', e);
       }

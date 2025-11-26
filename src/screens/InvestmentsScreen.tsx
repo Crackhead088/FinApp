@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, RefreshControl, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { 
@@ -7,31 +7,14 @@ import {
   getCurrency, 
   getAccountsCount, 
   getPositionsCount,
-  getDepositsCount 
+  getDepositsCount,
+  deleteAccount,
+  deletePosition
 } from '../db';
 import { formatCurrency } from '../utils/currency';
 import { AddAccountModal } from '../components/AddAccountModal';
 import { AddPositionModal } from '../components/AddPositionModal';
-
-type Account = {
-  id: number;
-  name: string;
-  type: string;
-};
-
-type Position = {
-  id: number;
-  account_id: number;
-  symbol: string;
-  quantity: number;
-  avg_cost: number | null;
-  current_price: number | null;
-};
-
-type PositionWithAccount = Position & {
-  account_name: string;
-  account_type: string;
-};
+import { Account, Position, PositionWithAccount } from '../types';
 
 export const InvestmentsScreen = () => {
   const currency = 'HKD' as const;
@@ -44,6 +27,8 @@ export const InvestmentsScreen = () => {
   const [currentValue, setCurrentValue] = useState(0);
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [showAddPosition, setShowAddPosition] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -51,18 +36,27 @@ export const InvestmentsScreen = () => {
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
+      loadData(false);
     }, [])
   );
 
-  const loadData = async () => {
+  const loadData = async (showLoader = true) => {
+    if (showLoader) setIsLoading(true);
     try {
       await loadAccounts();
       await loadPositions();
       await loadAnalytics();
     } catch (error) {
       console.error('Error loading investments data:', error);
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
     }
+  };
+
+  const onRefresh = () => {
+    setIsRefreshing(true);
+    loadData(false);
   };
 
   const loadAccounts = async () => {
@@ -149,7 +143,7 @@ export const InvestmentsScreen = () => {
         'INSERT INTO positions (account_id, symbol, quantity, avg_cost, current_price) VALUES (?, ?, ?, ?, ?)',
         [accountId, symbol, quantity, avgCost, currentPrice]
       );
-      await loadData();
+      await loadData(false);
       Alert.alert('✅ Success', 'Position added successfully!');
     } catch (error) {
       console.error('Error adding position:', error);
@@ -157,12 +151,82 @@ export const InvestmentsScreen = () => {
     }
   };
 
+  const handleDeleteAccount = async (account: Account) => {
+    Alert.alert(
+      'Delete Account',
+      `Are you sure you want to delete "${account.name}"? This will also delete all positions in this account.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const success = await deleteAccount(account.id);
+            if (success) {
+              await loadData(false);
+              Alert.alert('✅ Success', 'Account deleted');
+            } else {
+              Alert.alert('❌ Error', 'Failed to delete account');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleDeletePosition = async (position: PositionWithAccount) => {
+    Alert.alert(
+      'Delete Position',
+      `Are you sure you want to delete ${position.symbol} (${position.quantity} units)?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const success = await deletePosition(position.id);
+            if (success) {
+              await loadData(false);
+              Alert.alert('✅ Success', 'Position deleted');
+            } else {
+              Alert.alert('❌ Error', 'Failed to delete position');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const profitLoss = currentValue - totalInvested;
   const profitLossPercent = totalInvested > 0 ? (profitLoss / totalInvested) * 100 : 0;
 
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Investments</Text>
+          <Text style={styles.headerSubtitle}>Track your portfolio</Text>
+        </View>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#007AFF" />
+          <Text style={styles.loadingText}>Loading investments...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView 
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={onRefresh}
+            tintColor="#007AFF"
+          />
+        }
+      >
         {/* Header */}
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Investments</Text>
@@ -232,14 +296,22 @@ export const InvestmentsScreen = () => {
         {/* Accounts List */}
         {accounts.length > 0 && (
           <View style={styles.listSection}>
-            <Text style={styles.sectionTitle}>Accounts ({accounts.length})</Text>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Accounts ({accounts.length})</Text>
+              <Text style={styles.sectionHint}>Long press to delete</Text>
+            </View>
             {accounts.map((account) => (
-              <View key={account.id} style={styles.listItem}>
+              <TouchableOpacity 
+                key={account.id} 
+                style={styles.listItem}
+                onLongPress={() => handleDeleteAccount(account)}
+                delayLongPress={500}
+              >
                 <View>
                   <Text style={styles.listItemTitle}>{account.name}</Text>
                   <Text style={styles.listItemSubtitle}>{account.type}</Text>
                 </View>
-              </View>
+              </TouchableOpacity>
             ))}
           </View>
         )}
@@ -247,7 +319,10 @@ export const InvestmentsScreen = () => {
         {/* Positions List */}
         {positions.length > 0 && (
           <View style={styles.listSection}>
-            <Text style={styles.sectionTitle}>Positions ({positions.length})</Text>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Positions ({positions.length})</Text>
+              <Text style={styles.sectionHint}>Long press to delete</Text>
+            </View>
             {positions.map((position) => {
               const cost = position.avg_cost || 0;
               const price = position.current_price || position.avg_cost || 0;
@@ -256,7 +331,12 @@ export const InvestmentsScreen = () => {
               const positionPL = totalValue - totalCost;
               
               return (
-                <View key={position.id} style={styles.listItem}>
+                <TouchableOpacity 
+                  key={position.id} 
+                  style={styles.listItem}
+                  onLongPress={() => handleDeletePosition(position)}
+                  delayLongPress={500}
+                >
                   <View style={styles.positionInfo}>
                     <Text style={styles.listItemTitle}>{position.symbol}</Text>
                     <Text style={styles.listItemSubtitle}>
@@ -274,7 +354,7 @@ export const InvestmentsScreen = () => {
                       {positionPL >= 0 ? '+' : ''}{formatCurrency(Math.abs(positionPL), currency)}
                     </Text>
                   </View>
-                </View>
+                </TouchableOpacity>
               );
             })}
           </View>
@@ -313,6 +393,16 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8F9FA',
   },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+    color: '#666',
+  },
   header: {
     padding: 20,
     backgroundColor: '#fff',
@@ -335,8 +425,17 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: '600',
-    marginBottom: 16,
     color: '#000',
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  sectionHint: {
+    fontSize: 12,
+    color: '#999',
   },
   analyticsGrid: {
     flexDirection: 'row',

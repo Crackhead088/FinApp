@@ -69,8 +69,10 @@ export const AuthScreen = () => {
   }, [startOAuthFlow]);
 
   const handleDevBypass = () => {
-    console.log('🚧 DEV BYPASS: Skipping authentication');
-    navigation.replace('DataContract');
+    if (__DEV__) {
+      console.log('🚧 DEV BYPASS: Skipping authentication');
+      navigation.replace('DataContract');
+    }
   };
 
   return (
@@ -94,16 +96,20 @@ export const AuthScreen = () => {
         )}
       </TouchableOpacity>
 
-      <TouchableOpacity 
-        style={styles.bypassButton} 
-        onPress={handleDevBypass}
-      >
-        <Text style={styles.bypassText}>Continue Without Sign In (Dev Mode)</Text>
-      </TouchableOpacity>
+      {__DEV__ && (
+        <TouchableOpacity 
+          style={styles.bypassButton} 
+          onPress={handleDevBypass}
+        >
+          <Text style={styles.bypassText}>Continue Without Sign In (Dev Mode)</Text>
+        </TouchableOpacity>
+      )}
 
-      <Text style={styles.infoText}>
-        Clerk OAuth will be configured in production
-      </Text>
+      {__DEV__ && (
+        <Text style={styles.infoText}>
+          Development Mode - OAuth bypass available
+        </Text>
+      )}
     </View>
   );
 };

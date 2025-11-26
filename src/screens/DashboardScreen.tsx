@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Dimensions, ActivityIndicator, RefreshControl } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -11,7 +11,8 @@ import {
   getPositionsCount,
   getDepositsCount,
   isSyncEnabled,
-  getNetWorthHistory
+  getNetWorthHistory,
+  saveNetWorthSnapshot
 } from '../db';
 import { formatCurrency } from '../utils/currency';
 import { generateMockData, clearAllData } from '../utils/mockData';
@@ -29,8 +30,11 @@ export const DashboardScreen = () => {
   const [depositsCount, setDepositsCount] = useState<number>(0);
   const [syncEnabled, setSyncEnabled] = useState<boolean>(false);
   const [netWorthHistory, setNetWorthHistory] = useState<Array<{ month: string; netWorth: number }>>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
 
-  const loadData = async () => {
+  const loadData = async (showLoader = true) => {
+    if (showLoader) setIsLoading(true);
     try {
       // Get net worth (in HKD)
       const netWorthAmount = await calculateNetWorth();
@@ -45,6 +49,9 @@ export const DashboardScreen = () => {
       setPositionsCount(positions);
       setDepositsCount(deposits);
       
+      // Save snapshot for history tracking
+      await saveNetWorthSnapshot();
+      
       // Get net worth history
       const history = await getNetWorthHistory();
       setNetWorthHistory(history);
@@ -54,7 +61,15 @@ export const DashboardScreen = () => {
       setSyncEnabled(sync);
     } catch (error) {
       console.error('Error loading dashboard data:', error);
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
     }
+  };
+
+  const onRefresh = () => {
+    setIsRefreshing(true);
+    loadData(false);
   };
 
   useEffect(() => {
@@ -64,7 +79,7 @@ export const DashboardScreen = () => {
   // Reload data when screen comes into focus
   useFocusEffect(
     useCallback(() => {
-      loadData();
+      loadData(false);
     }, [])
   );
 
@@ -108,6 +123,28 @@ export const DashboardScreen = () => {
     );
   };
 
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.container}>
+          <View style={styles.header}>
+            <View>
+              <Text style={styles.headerTitle}>FinApp</Text>
+              <Text style={styles.headerSubtitle}>Track Every Cent</Text>
+            </View>
+            <View style={styles.currencyBadge}>
+              <Text style={styles.currencyText}>HKD</Text>
+            </View>
+          </View>
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color="#007AFF" />
+            <Text style={styles.loadingText}>Loading dashboard...</Text>
+          </View>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
@@ -122,7 +159,17 @@ export const DashboardScreen = () => {
           </View>
         </View>
 
-        <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+        <ScrollView 
+          style={styles.content} 
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={onRefresh}
+              tintColor="#007AFF"
+            />
+          }
+        >
           {/* Net Worth Card */}
           <View style={styles.netWorthCard}>
             <Text style={styles.netWorthLabel}>Total Net Worth</Text>
@@ -201,10 +248,12 @@ export const DashboardScreen = () => {
           </View>
 
           {/* Developer Tools (DEV ONLY) */}
-          <TouchableOpacity style={styles.devButton} onPress={handleGenerateMockData}>
-            <Text style={styles.devButtonIcon}>🧪</Text>
-            <Text style={styles.devButtonText}>Developer Tools (Mock Data)</Text>
-          </TouchableOpacity>
+          {__DEV__ && (
+            <TouchableOpacity style={styles.devButton} onPress={handleGenerateMockData}>
+              <Text style={styles.devButtonIcon}>🧪</Text>
+              <Text style={styles.devButtonText}>Developer Tools (Mock Data)</Text>
+            </TouchableOpacity>
+          )}
         </ScrollView>
       </View>
     </SafeAreaView>
@@ -218,6 +267,16 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+    color: '#666',
   },
   header: {
     flexDirection: 'row',

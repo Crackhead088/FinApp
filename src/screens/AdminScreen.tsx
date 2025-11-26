@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useConvex } from 'convex/react';
 import { api } from '../../convex/_generated/api';
 import { useUser } from '@clerk/clerk-expo';
+import { isAdmin as checkIsAdmin } from '../config';
 
 interface MarketIntel {
   summary: {
@@ -36,7 +37,7 @@ export const AdminScreen = () => {
   const [error, setError] = useState<string | null>(null);
 
   // Check if user is admin
-  const isAdmin = user?.primaryEmailAddress?.emailAddress === 'shaharya088@gmail.com';
+  const isAdmin = checkIsAdmin(user?.primaryEmailAddress?.emailAddress);
 
   useEffect(() => {
     if (isAdmin) {

@@ -1,9 +1,20 @@
 import { query } from "./_generated/server";
 
+// Admin email - should match EXPO_PUBLIC_ADMIN_EMAIL in .env
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "shaharya088@gmail.com";
+
+/**
+ * Helper to check if user is admin
+ */
+const isAdmin = (email: string | undefined): boolean => {
+  if (!email) return false;
+  return email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+};
+
 /**
  * Admin Analytics Dashboard - "God Mode"
  * 
- * STRICT ACCESS CONTROL: Only accessible by shaharya088@gmail.com
+ * STRICT ACCESS CONTROL: Only accessible by admin email (configured via env)
  * PRIVACY: Uses aggregation only - never returns individual user data
  * 
  * Returns anonymous market intelligence:
@@ -17,7 +28,7 @@ export const getMarketIntel = query({
     // 1. STRICT ACCESS CONTROL
     const identity = await ctx.auth.getUserIdentity();
     
-    if (!identity || identity.email !== "shaharya088@gmail.com") {
+    if (!identity || !isAdmin(identity.email)) {
       throw new Error("Unauthorized: Admin access only");
     }
 
@@ -84,7 +95,7 @@ export const getCategoryTrends = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     
-    if (!identity || identity.email !== "shaharya088@gmail.com") {
+    if (!identity || !isAdmin(identity.email)) {
       throw new Error("Unauthorized: Admin access only");
     }
 

@@ -1,12 +1,26 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Switch } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Switch, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useAuth, useUser } from '@clerk/clerk-expo';
+import { useConvex } from 'convex/react';
 import { getSettings, updateSyncSettings, isSyncEnabled } from '../db';
 import { clearAllData } from '../utils/mockData';
+import { syncToCloud } from '../services/syncService';
+import { RootStackParamList } from '../types';
+
+type NavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
 export const SettingsScreen = () => {
+  const navigation = useNavigation<NavigationProp>();
+  const { signOut, isSignedIn } = useAuth();
+  const { user } = useUser();
+  const convex = useConvex();
+  
   const [syncEnabled, setSyncEnabled] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSyncing, setIsSyncing] = useState(false);
 
   useEffect(() => {
     loadSettings();
@@ -20,10 +34,13 @@ export const SettingsScreen = () => {
 
   const loadSettings = async () => {
     try {
+      setIsLoading(true);
       const settings = await getSettings();
       setSyncEnabled(settings?.sync_enabled || false);
     } catch (error) {
       console.error('Error loading settings:', error);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -31,16 +48,77 @@ export const SettingsScreen = () => {
     try {
       await updateSyncSettings(value);
       setSyncEnabled(value);
-      Alert.alert(
-        value ? '☁️ Cloud Sync Enabled' : '🔒 Local Only',
-        value
-          ? 'Your data will be synced to the cloud (feature coming soon)'
-          : 'Your data will remain on this device only'
-      );
+      
+      if (value && isSignedIn) {
+        // Trigger initial sync when enabling
+        setIsSyncing(true);
+        const result = await syncToCloud(convex);
+        setIsSyncing(false);
+        
+        Alert.alert(
+          '☁️ Cloud Sync Enabled',
+          result.success 
+            ? 'Your data has been synced to the cloud!' 
+            : `Sync enabled, but initial sync failed: ${result.message}`
+        );
+      } else if (value && !isSignedIn) {
+        Alert.alert(
+          '⚠️ Sign In Required',
+          'Please sign in to enable cloud sync. Your preference has been saved.'
+        );
+      } else {
+        Alert.alert('🔒 Local Only', 'Your data will remain on this device only');
+      }
     } catch (error) {
       console.error('Error updating sync settings:', error);
       Alert.alert('Error', 'Failed to update sync settings');
     }
+  };
+
+  const handleManualSync = async () => {
+    if (!isSignedIn) {
+      Alert.alert('Sign In Required', 'Please sign in to sync your data');
+      return;
+    }
+    
+    setIsSyncing(true);
+    try {
+      const result = await syncToCloud(convex);
+      Alert.alert(
+        result.success ? '✅ Sync Complete' : '❌ Sync Failed',
+        result.message
+      );
+    } catch (error) {
+      Alert.alert('❌ Sync Failed', 'An unexpected error occurred');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    Alert.alert(
+      'Sign Out',
+      'Are you sure you want to sign out? Your local data will remain on this device.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await signOut();
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'Auth' }],
+              });
+            } catch (error) {
+              console.error('Error signing out:', error);
+              Alert.alert('Error', 'Failed to sign out');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleClearData = () => {
@@ -83,6 +161,17 @@ A local-first financial tracking app designed for privacy and simplicity.
     );
   };
 
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#007AFF" />
+          <Text style={styles.loadingText}>Loading settings...</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView>
@@ -90,6 +179,35 @@ A local-first financial tracking app designed for privacy and simplicity.
         <View style={styles.header}>
           <Text style={styles.headerTitle}>Settings</Text>
           <Text style={styles.headerSubtitle}>Manage your preferences</Text>
+        </View>
+
+        {/* Account Section */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Account</Text>
+          {isSignedIn && user ? (
+            <View style={styles.accountCard}>
+              <View style={styles.avatarContainer}>
+                <Text style={styles.avatarText}>
+                  {user.primaryEmailAddress?.emailAddress?.charAt(0).toUpperCase() || '?'}
+                </Text>
+              </View>
+              <View style={styles.accountInfo}>
+                <Text style={styles.accountName}>
+                  {user.firstName || user.primaryEmailAddress?.emailAddress?.split('@')[0] || 'User'}
+                </Text>
+                <Text style={styles.accountEmail}>
+                  {user.primaryEmailAddress?.emailAddress || 'No email'}
+                </Text>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.settingItem}>
+              <View>
+                <Text style={styles.settingLabel}>Not Signed In</Text>
+                <Text style={styles.settingDescription}>Sign in to enable cloud sync</Text>
+              </View>
+            </View>
+          )}
         </View>
 
         {/* Currency Section */}
@@ -115,7 +233,7 @@ A local-first financial tracking app designed for privacy and simplicity.
               <Text style={styles.settingLabel}>Cloud Sync</Text>
               <Text style={styles.settingDescription}>
                 {syncEnabled
-                  ? 'Data synced to cloud (coming soon)'
+                  ? 'Data synced to cloud'
                   : 'Data stored locally only'}
               </Text>
             </View>
@@ -124,8 +242,31 @@ A local-first financial tracking app designed for privacy and simplicity.
               onValueChange={handleSyncToggle}
               trackColor={{ false: '#D1D1D6', true: '#34C759' }}
               thumbColor="#fff"
+              disabled={isSyncing}
             />
           </View>
+
+          {syncEnabled && isSignedIn && (
+            <TouchableOpacity 
+              style={[styles.settingItem, isSyncing && styles.settingItemDisabled]} 
+              onPress={handleManualSync}
+              disabled={isSyncing}
+            >
+              <View>
+                <Text style={styles.settingLabel}>
+                  {isSyncing ? 'Syncing...' : 'Sync Now'}
+                </Text>
+                <Text style={styles.settingDescription}>
+                  Manually sync your data to the cloud
+                </Text>
+              </View>
+              {isSyncing ? (
+                <ActivityIndicator size="small" color="#007AFF" />
+              ) : (
+                <Text style={styles.settingArrow}>↻</Text>
+              )}
+            </TouchableOpacity>
+          )}
 
           <TouchableOpacity style={styles.settingItem} onPress={handleClearData}>
             <View>
@@ -149,6 +290,18 @@ A local-first financial tracking app designed for privacy and simplicity.
             </View>
             <Text style={styles.settingArrow}>›</Text>
           </TouchableOpacity>
+
+          {isSignedIn && (
+            <TouchableOpacity style={styles.settingItem} onPress={handleSignOut}>
+              <View>
+                <Text style={[styles.settingLabel, styles.dangerText]}>Sign Out</Text>
+                <Text style={styles.settingDescription}>
+                  Sign out of your account
+                </Text>
+              </View>
+              <Text style={styles.settingArrow}>›</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Info Section */}
@@ -157,7 +310,7 @@ A local-first financial tracking app designed for privacy and simplicity.
           <Text style={styles.infoTitle}>Privacy First</Text>
           <Text style={styles.infoText}>
             All your financial data is stored securely on your device. Cloud sync is
-            optional and not yet implemented.
+            optional and requires sign-in.
           </Text>
         </View>
       </ScrollView>
@@ -169,6 +322,16 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F8F9FA',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    marginTop: 12,
+    fontSize: 16,
+    color: '#666',
   },
   header: {
     padding: 20,
@@ -198,6 +361,40 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     marginBottom: 12,
   },
+  accountCard: {
+    backgroundColor: '#fff',
+    padding: 16,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  avatarContainer: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: '#007AFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  avatarText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#fff',
+  },
+  accountInfo: {
+    flex: 1,
+  },
+  accountName: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#000',
+    marginBottom: 2,
+  },
+  accountEmail: {
+    fontSize: 14,
+    color: '#666',
+  },
   settingItem: {
     backgroundColor: '#fff',
     padding: 16,
@@ -206,6 +403,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  settingItemDisabled: {
+    opacity: 0.6,
   },
   settingTextContainer: {
     flex: 1,
