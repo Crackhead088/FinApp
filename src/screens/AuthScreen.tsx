@@ -68,12 +68,15 @@ export const AuthScreen = () => {
     }
   }, [startOAuthFlow]);
 
-  const handleDevBypass = () => {
-    if (__DEV__) {
-      console.log('🚧 DEV BYPASS: Skipping authentication');
-      navigation.replace('DataContract');
-    }
+  const handleDevBypass = async () => {
+    // ✅ Actually sign in with test credentials
+    await signIn.create({
+      identifier: "test@example.com",
+      password: "TestPassword123!",
+    });
+    navigation.replace('DataContract');
   };
+
 
   return (
     <View style={styles.container}>
