@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
-import { useOAuth, useAuth } from '@clerk/clerk-expo';
+import { useOAuth, useAuth, useSignIn } from '@clerk/clerk-expo';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import { useNavigation } from '@react-navigation/native';
@@ -18,6 +18,7 @@ export const AuthScreen = () => {
   const { startOAuthFlow } = useOAuth({ strategy: 'oauth_google' });
   const { isSignedIn } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
+  const { signIn, setActive } = useSignIn(); 
 
   // Monitor auth state and auto-navigate when signed in
   useEffect(() => {
@@ -70,7 +71,7 @@ export const AuthScreen = () => {
 
   const handleDevBypass = async () => {
     // ✅ Actually sign in with test credentials
-    await signIn.create({
+    await signIn?.create({
       identifier: "test@example.com",
       password: "TestPassword123!",
     });
