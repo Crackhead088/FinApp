@@ -15,28 +15,37 @@ export const SplashScreen = () => {
   useEffect(() => {
     const checkState = async () => {
        // Simulate splash delay/branding time
+       if (!isLoaded) return;
       await new Promise(resolve => setTimeout(resolve, 2000));
 
       try {
         const settings = await getSettings();
         const onboardingCompleted = settings?.onboarding_completed;
-
-        // Dev Mode: Skip auth check, use onboarding status only
-        if (onboardingCompleted) {
-          console.log('✅ Onboarding completed, going to Main');
-          navigation.replace('Main');
-        } else {
-          console.log('⚠️ Onboarding not completed, going to Auth');
+  
+        // ✅ Check authentication FIRST
+        if (!isSignedIn) {
+          console.log('⚠️ User not signed in, going to Auth');
           navigation.replace('Auth');
+          return;
         }
+  
+        // ✅ Then check onboarding
+        if (!onboardingCompleted) {
+          console.log('⚠️ Onboarding not completed, going to DataContract');
+          navigation.replace('DataContract');
+          return;
+        }
+  
+        console.log('✅ User authenticated and onboarded, going to Main');
+        navigation.replace('Main');
       } catch (error) {
-        console.error('Error checking onboarding status:', error);
+        console.error('Error checking state:', error);
         navigation.replace('Auth');
       }
     };
-
+  
     checkState();
-  }, [navigation]);
+  }, [isLoaded, isSignedIn, navigation]);
 
   return (
     <View style={styles.container}>
